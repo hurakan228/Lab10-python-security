@@ -1,0 +1,60 @@
+name: DAST - OWASP ZAP Baseline
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LAB10_API_KEY: lab-dummy-value
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install and start test application
+        run: |
+          pip install -r requirements.txt
+          python -m flask --app app run --host 127.0.0.1 --port 5000 > "$RUNNER_TEMP/flask.log" 2>&1 &
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:5000/api/health; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/flask.log"
+          exit 1
+      - name: ZAP baseline scan
+        run: |
+          mkdir -p zap-results
+          chmod 777 zap-results
+          docker run --rm --network host \
+            -v "$PWD/zap-results:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:5000 \
+            -m 1 -T 5 -I -r zap-report.html -J zap-report.json
+      - name: Check report for high-risk alerts
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('zap-results/zap-report.json').read_text())
+          sites = report.get('site', [])
+          if not sites:
+              raise SystemExit('No scanned sites in ZAP report')
+          alerts = [a for site in sites for a in site.get('alerts', [])]
+          high = [a for a in alerts if int(a['riskcode']) >= 3]
+          print(f'Alerts: {len(alerts)}; high-risk alerts: {len(high)}')
+          if high:
+              raise SystemExit('High-risk ZAP findings require review')
+          PY
+      - name: Upload DAST reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-dast-report
+          path: zap-results/
+          if-no-files-found: warn
