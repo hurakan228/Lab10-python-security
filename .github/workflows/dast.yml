@@ -19,6 +19,10 @@ jobs:
           python-version: '3.12'
       - name: Install and start test application
         run: |
+          python -m venv "$RUNNER_TEMP/semgrep-venv"
+          "$RUNNER_TEMP/semgrep-venv/bin/python" -m pip install semgrep
+          echo "$RUNNER_TEMP/semgrep-venv/bin" >> "$GITHUB_PATH"
+          
           pip install -r requirements.txt
           python -m flask --app app run --host 127.0.0.1 --port 5000 > "$RUNNER_TEMP/flask.log" 2>&1 &
           for i in {1..30}; do
